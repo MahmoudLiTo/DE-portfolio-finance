@@ -1,0 +1,278 @@
+FINANCE PORTFOLIO IMPLEMENTATION PLAN
+
+Objective
+
+Turn the current repo from a strong ingestion and infrastructure prototype into
+a complete end-to-end analytics project with repeatable transformations,
+warehouse models, observability, and a small product layer.
+
+Phase 0. Stabilize the Current Repo
+
+Goal:
+Make the existing foundation easy to run, explain, and extend.
+
+Tasks:
+
+- Finalize README, .gitignore, and .env.example
+- Clean helper scripts that are currently rough or scaffold-like
+- Confirm Docker stack startup is reproducible from a fresh clone
+- Keep sample commands up to date with actual module paths
+- Decide which notebooks belong in the repo and which are scratch only
+
+Deliverables:
+
+- Clean GitHub-ready repository
+- Reliable local bring-up instructions
+- Basic smoke validation documented
+
+Phase 1. Make Bronze Ingestion Production-Like
+
+Goal:
+Harden the extractors so raw landing is trustworthy and repeatable.
+
+Tasks:
+
+- Standardize metadata written with each payload
+- Confirm all extractors are idempotent by provider/date/entity
+- Add clear partition conventions across providers
+- Add better logging for request success, retries, and object writes
+- Add lightweight unit tests for shared config and MinIO helpers
+- Add test coverage for API response handling edge cases
+
+Deliverables:
+
+- Reliable daily raw ingestion for Polygon, FRED, and Finnhub
+- Consistent bronze object layouts
+- Basic test coverage for extraction utilities
+
+Suggested success criteria:
+
+- Re-running the same date does not create inconsistent duplicates
+- Missing API keys fail fast with clear errors
+- Transient API failures are retried and logged
+
+Phase 2. Build Silver Tables in Spark
+
+Goal:
+Transform raw payloads into normalized Parquet datasets with stable schemas.
+
+Tasks:
+
+- Create one Spark bronze-to-silver job per source domain
+- Flatten and type Polygon OHLCV payloads
+- Normalize FRED observations into a consistent time-series schema
+- Normalize Finnhub news and profile payloads
+- Define partitioning strategy for silver outputs
+- Handle nulls, duplicates, and schema normalization explicitly
+
+Suggested silver datasets:
+
+- silver.market_daily
+- silver.macro_observations
+- silver.news_events
+- silver.company_profiles
+
+Deliverables:
+
+- First real Spark transformation jobs beyond smoke tests
+- Queryable Parquet datasets in MinIO silver
+
+Suggested success criteria:
+
+- Silver schemas are documented and stable
+- Spark jobs are rerunnable for the same date range
+- Sample validations confirm row counts and types are correct
+
+Phase 3. Build Gold Business Tables
+
+Goal:
+Create analytics-ready datasets that answer actual portfolio or market questions.
+
+Tasks:
+
+- Compute returns and rolling volatility from market daily data
+- Aggregate news counts by ticker and date
+- Join macro series to trading days using last-known-value logic
+- Design compact fact tables that are useful for downstream marts
+- Keep business logic in Spark at the dataset-building level, not buried in notebooks
+
+Suggested gold datasets:
+
+- gold.market_features_daily
+- gold.news_features_daily
+- gold.macro_daily_snapshot
+- gold.asset_overview_daily
+
+Deliverables:
+
+- Curated data products ready for Postgres loading
+- Reusable feature tables for dashboards and APIs
+
+Suggested success criteria:
+
+- Each gold table has a clear grain and purpose
+- Metrics are reproducible from silver inputs
+- Data can be loaded to Postgres without manual fixes
+
+Phase 4. Load to Postgres and Add dbt
+
+Goal:
+Introduce a real warehouse-serving layer with tested analytics models.
+
+Tasks:
+
+- Load gold tables from Spark into Postgres through JDBC
+- Create dbt project structure under dbt/
+- Add source declarations and staging models
+- Build dimensions and facts on top of loaded gold tables
+- Add dbt tests for uniqueness, not nulls, and accepted values
+- Add model docs and descriptions
+
+Suggested dbt structure:
+
+- stg_market_daily
+- stg_macro_daily
+- stg_news_daily
+- dim_ticker
+- dim_macro_series
+- fct_market_daily
+- fct_news_daily
+- mart_portfolio_overview
+- mart_data_health
+
+Deliverables:
+
+- Queryable warehouse layer in Postgres
+- dbt models, tests, and documentation
+
+Suggested success criteria:
+
+- dbt build passes locally
+- Core marts answer at least 2 or 3 portfolio questions cleanly
+- Warehouse schemas are understandable to someone reading the repo cold
+
+Phase 5. Add Observability
+
+Goal:
+Track whether data is fresh, complete, and trustworthy.
+
+Tasks:
+
+- Create Postgres tables for freshness, row counts, and alerts
+- Add checks after pipeline runs
+- Compare row counts to trailing averages where practical
+- Record job status and dataset watermarks
+- Expose observability results for later dashboarding
+
+Suggested observability tables:
+
+- obs_dataset_freshness
+- obs_row_counts
+- obs_alerts
+- obs_job_runs
+
+Deliverables:
+
+- Basic data quality monitoring built into the project
+- A concrete "data health" story for interviews and demos
+
+Suggested success criteria:
+
+- You can tell whether a day loaded successfully without manual bucket inspection
+- Failed or empty datasets produce visible signals
+
+Phase 6. Add Orchestration
+
+Goal:
+Move from manually-run scripts to a repeatable pipeline.
+
+Tasks:
+
+- Choose Airflow if you want a stronger orchestration story
+- Create a daily DAG with date parameters and backfill support
+- Separate extraction, transformation, load, and validation tasks
+- Add retries and simple alert hooks
+- Make one-day reruns safe and explicit
+
+Deliverables:
+
+- End-to-end scheduled workflow
+- Demonstrable DAG for portfolio presentation
+
+Suggested success criteria:
+
+- One command starts the stack and scheduler
+- A single DAG run can rebuild one processing date end to end
+
+Phase 7. Add a Product Layer
+
+Goal:
+Make the project consumable, not just technically correct.
+
+Option A: FastAPI
+
+- Build a small read-only API over Postgres marts
+- Add endpoints for health, freshness, overview metrics, and ticker history
+
+Option B: Streamlit
+
+- Build a small dashboard with overview, ticker drilldown, macro overlay, and data health pages
+
+Option C: Both
+
+- Use FastAPI as the service layer and Streamlit as the UI layer
+
+Deliverables:
+
+- A visible end product suitable for demos and GitHub screenshots
+
+Suggested success criteria:
+
+- A user can answer a concrete question without opening the raw data
+- The dashboard or API clearly depends on your curated warehouse layer
+
+Recommended Delivery Order for This Repo
+
+If time is limited, prioritize in this order:
+
+1. Stabilize the repo and helper scripts
+2. Build silver Spark datasets
+3. Build gold Spark datasets
+4. Load to Postgres and add dbt
+5. Add observability
+6. Add one product layer
+7. Add Airflow last
+
+This order is pragmatic because the current repo already has ingestion and infrastructure,
+but it does not yet have real transformation assets or warehouse models.
+
+Minimal Viable End-to-End Version
+
+If you want the shortest strong version of the project, aim for this:
+
+- Daily Polygon, FRED, and Finnhub extraction to bronze
+- Spark jobs for silver and gold
+- Load 3 to 4 curated gold tables into Postgres
+- dbt marts on top of those tables
+- One data health mart
+- One Streamlit app or FastAPI service
+
+That is enough to present a complete data engineering story without overbuilding.
+
+Risks to Avoid
+
+- Adding Airflow before the transformation layer exists
+- Building dashboards directly from raw or silver data
+- Letting notebooks become the main transformation system
+- Creating too many tables without clear business grains
+- Skipping tests and observability until the very end
+
+Definition of Done
+
+The project is "complete enough" when:
+
+- A fresh clone can be run locally
+- One execution date can flow from API extraction to warehouse marts
+- Core data quality checks are visible
+- A consumer-facing API or dashboard demonstrates the value of the data
+- The repo explains both the architecture and the implementation clearly

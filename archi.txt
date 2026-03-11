@@ -1,0 +1,209 @@
+FINANCE PORTFOLIO ARCHITECTURE
+
+1. Goal
+
+Build a local lakehouse-style analytics platform for market, macro, and news data.
+The platform should ingest external API payloads, land them in object storage,
+transform them with Spark, model them for analytics, and expose them through a
+warehouse and lightweight product layer.
+
+2. Core Data Sources
+
+- Polygon: daily OHLCV market data for a curated equity and ETF universe
+- FRED: macroeconomic time series such as CPI, FEDFUNDS, and UNRATE
+- Finnhub: company news, profile metadata, and basic financial metrics
+
+3. High-Level Flow
+
+Source APIs
+	-> Python extract jobs
+	-> Bronze data in MinIO
+	-> Spark bronze-to-silver transforms
+	-> Spark silver-to-gold transforms
+	-> Gold data loaded to Postgres
+	-> dbt models and tests on top of serving tables
+	-> API and dashboards for consumption
+
+4. Platform Components
+
+4.1 Ingestion Layer
+
+- Implemented as Python CLI extractors under extract/
+- One extractor family per provider
+- Uses .env configuration and shared MinIO helpers
+- Writes provider-specific raw payloads to MinIO bronze storage
+
+Design rules:
+
+- Idempotent by business date
+- Retry with exponential backoff for transient API failures
+- Include metadata with each payload: source, extract timestamp, request parameters
+- Keep payloads as close to raw API responses as possible
+
+4.2 Storage Layer
+
+MinIO acts as the object store and is organized into three buckets.
+
+Bronze
+
+- Purpose: immutable raw landing zone
+- Format: JSON or JSON.GZ
+- Partitioning: date plus entity keys such as ticker or series when relevant
+
+Example keys:
+
+- s3://bronze/polygon/ticker=SPY/date=2026-03-10/payload.json.gz
+- s3://bronze/fred/series_observations/series=FEDFUNDS/date=2026-03-10/payload.json.gz
+- s3://bronze/finnhub/news/ticker=AAPL/date=2026-03-10/payload.json.gz
+
+Silver
+
+- Purpose: cleaned, typed, normalized data
+- Format: Parquet
+- Characteristics: stable schema, deduplicated records, analytics-friendly columns
+
+Gold
+
+- Purpose: business-ready datasets for serving and reporting
+- Format: Parquet and/or load-ready tables
+- Characteristics: curated facts, dimensions, and summary tables
+
+4.3 Processing Layer
+
+Spark is the main transformation engine.
+
+Bronze to Silver responsibilities:
+
+- Parse nested JSON
+- Flatten and rename fields
+- Cast to correct types
+- Deduplicate records
+- Enforce schema rules
+
+Silver to Gold responsibilities:
+
+- Compute market metrics such as returns and rolling volatility
+- Aggregate news counts and sentiment-ready features by ticker and date
+- Align macro series to daily grain using last-known-value logic
+- Produce final tables for downstream marts and dashboards
+
+4.4 Serving Layer
+
+Postgres is the serving database.
+
+- Spark writes curated gold tables to Postgres through JDBC
+- Postgres stores analytics-ready tables for dbt, APIs, and dashboards
+- Optional metadata tables can track watermarks, job runs, and observability checks
+
+4.5 Modeling Layer
+
+dbt sits on top of Postgres.
+
+Suggested model structure:
+
+- stg_*: source cleanup and standardized naming
+- dim_*: dimensions such as tickers, providers, and macro series
+- fct_*: daily market, news, and macro fact tables
+- mart_*: final portfolio and monitoring marts
+
+dbt responsibilities:
+
+- Document models
+- Enforce tests
+- Standardize business definitions
+- Build final reporting tables
+
+4.6 Orchestration Layer
+
+Recommended future state: Airflow.
+
+Suggested daily DAG:
+
+- Extract Polygon to bronze
+- Extract FRED to bronze
+- Extract Finnhub to bronze
+- Run Spark bronze-to-silver jobs
+- Run Spark silver-to-gold jobs
+- Load gold data to Postgres
+- Run dbt build
+- Run observability checks
+
+Expected behavior:
+
+- Backfill-capable by date range
+- Retry-aware for API and processing failures
+- Partition-safe reruns for a given day
+
+4.7 Observability Layer
+
+Observability should be data-oriented, not just infrastructure-oriented.
+
+Suggested checks:
+
+- Dataset freshness by expected date
+- Row count thresholds and anomaly detection
+- Duplicate and null checks on key fields
+- Optional schema drift detection on bronze payloads
+
+Suggested tables in Postgres:
+
+- obs_dataset_freshness
+- obs_row_counts
+- obs_alerts
+- obs_job_runs
+
+4.8 Consumption Layer
+
+Two good product-facing options:
+
+- FastAPI for read-only endpoints over curated marts
+- Streamlit or Power BI for interactive reporting
+
+Example API endpoints:
+
+- /health
+- /metrics/freshness
+- /alerts/recent
+- /market/overview?date=YYYY-MM-DD
+- /tickers/{ticker}/timeseries?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Example dashboard pages:
+
+- Overview
+- Ticker drilldown
+- Macro overlay
+- Data health
+
+5. Current Repo Mapping
+
+- docker-compose.yml: local infrastructure stack
+- extract/: ingestion code
+- spark/conf/: Spark configuration
+- spark/jobs/: smoke tests and future batch jobs
+- dbt/: placeholder for transformation models
+- warehouse/: placeholder for serving and product assets
+
+6. Current State vs Target State
+
+Current state:
+
+- Local stack is running through Docker Compose
+- Extractors exist for Polygon, FRED, and Finnhub
+- Bronze landing is implemented
+- Spark connectivity smoke tests exist for MinIO and Postgres
+
+Target state:
+
+- Silver and gold Spark jobs implemented
+- Gold tables loaded into Postgres on a repeatable schedule
+- dbt models and tests in place
+- Observability tables and checks implemented
+- API and dashboard layer added
+
+7. Design Principles
+
+- Keep raw data raw in bronze
+- Make transformations explicit and reproducible
+- Partition by date for rerun safety
+- Prefer simple, inspectable schemas over overly dynamic modeling
+- Treat observability as part of the product, not an afterthought

@@ -2,7 +2,6 @@ services:
   # ---------- Object Storage (S3 compatible) ----------
   minio:
     image: minio/minio:latest
-    container_name: minio
     command: server /data --console-address ":9001"
     env_file: .env
     environment:
@@ -24,7 +23,6 @@ services:
   # Create buckets automatically (bronze/silver/gold)
   minio-init:
     image: minio/mc:latest
-    container_name: minio-init
     depends_on:
       minio:
         condition: service_healthy
@@ -44,7 +42,6 @@ services:
   # ---------- Serving DB ----------
   postgres:
     image: postgres:15
-    container_name: postgres
     env_file: .env
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -65,7 +62,6 @@ services:
   # Optional but very handy DB UI
   pgadmin:
     image: dpage/pgadmin4:8
-    container_name: pgadmin
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,44 +74,85 @@ services:
     networks:
       - de_net
 
-  # ---------- Spark (Standalone) ----------
+  # ---------- Spark (Standalone cluster: Master + Worker) ----------
   spark-master:
     image: apache/spark:3.4.3
-    user: "0:0"
+    user: "0:0"                  # local dev: avoids ivy permission issues
     env_file: .env
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
     ports:
-      - "8080:8080"
-      - "7077:7077"
-    networks: [de_net]
+      - "8080:8080"              # Master UI
+      - "7077:7077"              # Master endpoint
+    networks:
+      - de_net
     volumes:
       - ./:/workspace
       - spark_ivy:/tmp/.ivy2
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
     working_dir: /workspace
     environment:
-      - SPARK_LOCAL_IP=spark-master
-      - SPARK_SUBMIT_OPTS=-Divy.cache.dir=/tmp/.ivy2 -Divy.home=/tmp/.ivy2
+      SPARK_LOCAL_IP: spark-master
+      SPARK_SUBMIT_OPTS: -Divy.cache.dir=/tmp/.ivy2 -Divy.home=/tmp/.ivy2
 
   spark-worker:
     image: apache/spark:3.4.3
-    user: "0:0"
+    user: "0:0"                  # local dev: avoids ivy permission issues
     env_file: .env
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
-    depends_on: [spark-master]
+    depends_on:
+      - spark-master
     ports:
-      - "8081:8081"
-    networks: [de_net]
+      - "8081:8081"              # Worker UI
+    networks:
+      - de_net
     volumes:
       - ./:/workspace
       - spark_ivy:/tmp/.ivy2
+      - ./spark/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
     working_dir: /workspace
     environment:
-      - SPARK_WORKER_MEMORY=2g
-      - SPARK_WORKER_CORES=2
-      - SPARK_WORKER_WEBUI_PORT=8081
-      - SPARK_LOCAL_IP=spark-worker
-      - SPARK_SUBMIT_OPTS=-Divy.cache.dir=/tmp/.ivy2 -Divy.home=/tmp/.ivy2
-
+      SPARK_WORKER_MEMORY: 2g
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_WEBUI_PORT: 8081
+      SPARK_LOCAL_IP: spark-worker
+      SPARK_SUBMIT_OPTS: -Divy.cache.dir=/tmp/.ivy2 -Divy.home=/tmp/.ivy2
+  jupyter:
+    image: jupyter/base-notebook:python-3.11
+    env_file: .env
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./:/workspace
+      - spark_ivy:/home/jovyan/.ivy2
+    working_dir: /workspace
+    networks:
+      - de_net
+    depends_on:
+      - spark-master
+      - minio
+    environment:
+      # Stable login (no changing tokens after restart)
+      JUPYTER_TOKEN: devtoken
+      # MinIO creds available inside the notebook container
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      # Make Spark created from the notebook connect to your Spark master + include S3A support
+      PYSPARK_SUBMIT_ARGS: >
+        --master spark://spark-master:7077
+        --packages org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262
+        --conf spark.jars.ivy=/home/jovyan/.ivy2
+        --conf spark.hadoop.fs.s3a.endpoint=http://minio:9000
+        --conf spark.hadoop.fs.s3a.path.style.access=true
+        --conf spark.hadoop.fs.s3a.connection.ssl.enabled=false
+        --conf spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
+        --conf spark.hadoop.fs.s3a.access.key=${MINIO_ROOT_USER}
+        --conf spark.hadoop.fs.s3a.secret.key=${MINIO_ROOT_PASSWORD}
+        pyspark-shell
+    command: >
+      bash -lc "
+      pip install -q pyspark==3.4.3 boto3 python-dotenv pandas pyarrow &&
+      start-notebook.sh --NotebookApp.token=${JUPYTER_TOKEN}
+      "
 networks:
   de_net:
 

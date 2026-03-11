@@ -1,0 +1,39 @@
+Phase 1 — Make it run end-to-end
+
+Extract → Bronze
+
+Spark → Silver → Gold
+
+Load to Postgres
+
+dbt marts
+
+Simple Streamlit dashboard
+
+If that works, you already have a portfolio project.
+
+Phase 2 — Make it reliable
+
+Add freshness checks
+
+Add row count anomaly detection
+
+Add alert simulation
+
+Make DAG idempotent
+
+Add backfill capability
+
+Now it looks production-ready.
+
+Phase 3 — Make it impressive
+
+FastAPI layer
+
+Clean documentation
+
+Proper schema management
+
+Optional CI/CD
+
+Maybe Delta Lake or streaming extension
