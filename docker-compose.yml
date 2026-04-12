@@ -117,13 +117,15 @@ services:
       SPARK_LOCAL_IP: spark-worker
       SPARK_SUBMIT_OPTS: -Divy.cache.dir=/tmp/.ivy2 -Divy.home=/tmp/.ivy2
   jupyter:
-    image: jupyter/base-notebook:python-3.11
+    build:
+      context: .
+      dockerfile: spark/jupyter/Dockerfile
     env_file: .env
     ports:
       - "8888:8888"
     volumes:
       - ./:/workspace
-      - spark_ivy:/home/jovyan/.ivy2
+      - spark_ivy:/tmp/.ivy2:ro
     working_dir: /workspace
     networks:
       - de_net
@@ -133,14 +135,15 @@ services:
     environment:
       # Stable login (no changing tokens after restart)
       JUPYTER_TOKEN: devtoken
+      # Set JAVA_HOME for Spark to avoid warnings and ensure it finds Java
+      JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
       # MinIO creds available inside the notebook container
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       # Make Spark created from the notebook connect to your Spark master + include S3A support
       PYSPARK_SUBMIT_ARGS: >
         --master spark://spark-master:7077
-        --packages org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262
-        --conf spark.jars.ivy=/home/jovyan/.ivy2
+        --jars /tmp/.ivy2/jars/org.apache.hadoop_hadoop-aws-3.3.4.jar,/tmp/.ivy2/jars/com.amazonaws_aws-java-sdk-bundle-1.12.262.jar,/tmp/.ivy2/jars/org.wildfly.openssl_wildfly-openssl-1.0.7.Final.jar,/tmp/.ivy2/jars/org.checkerframework_checker-qual-3.42.0.jar
         --conf spark.hadoop.fs.s3a.endpoint=http://minio:9000
         --conf spark.hadoop.fs.s3a.path.style.access=true
         --conf spark.hadoop.fs.s3a.connection.ssl.enabled=false
@@ -150,7 +153,6 @@ services:
         pyspark-shell
     command: >
       bash -lc "
-      pip install -q pyspark==3.4.3 boto3 python-dotenv pandas pyarrow &&
       start-notebook.sh --NotebookApp.token=${JUPYTER_TOKEN}
       "
 networks:
